@@ -2,7 +2,7 @@
 <html lang="uz" data-theme="light">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>{{ site_title }}</title>
 <link rel="icon" type="image/png" href="/logo/">
 <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
@@ -48,7 +48,7 @@ html,body{height:100%;font-family:'Segoe UI',system-ui,sans-serif;font-size:15px
 ::-webkit-scrollbar-thumb{background:var(--border);border-radius:99px}
 
 /* Layout */
-#app{display:flex;height:100vh;overflow:hidden}
+#app{display:flex;height:100vh;height:100dvh;height:var(--app-h,100dvh);overflow:hidden}
 
 /* Sidebar */
 #sidebar{
@@ -92,7 +92,34 @@ html,body{height:100%;font-family:'Segoe UI',system-ui,sans-serif;font-size:15px
   margin-top:20px;padding:0 12px;line-height:1.6}
 .sb-foot{padding:10px 12px;border-top:1px solid var(--border-2);
   background:var(--glass-2);flex-shrink:0}
-.sb-urow{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+.sb-foot{position:relative}
+.sb-urow{display:flex;align-items:center;gap:10px;width:100%;padding:6px 8px;margin:0;
+  background:none;border:none;border-radius:10px;cursor:pointer;text-align:left;
+  font-family:inherit;color:inherit;transition:background .15s}
+.sb-urow:hover,.sb-urow.on{background:var(--accent-bg)}
+.sb-urow .chev{margin-left:auto;color:var(--ink-3);font-size:12px;flex-shrink:0;transition:transform .2s}
+.sb-urow.on .chev{transform:rotate(180deg)}
+/* Profil menyusi */
+.pmenu{position:absolute;left:8px;right:8px;bottom:calc(100% + 6px);z-index:40;
+  background:var(--glass);backdrop-filter:var(--blur);-webkit-backdrop-filter:var(--blur);
+  border:1px solid var(--border);border-radius:14px;box-shadow:var(--shadow);
+  padding:6px;animation:slideUp .18s ease;max-height:70vh;overflow-y:auto}
+.pmenu.hidden{display:none}
+.pm-head{padding:8px 10px 10px;border-bottom:1px solid var(--border-2);margin-bottom:4px}
+.pm-head .e{font-size:12px;color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pm-head .r{font-size:11px;color:var(--accent);font-weight:600;margin-top:2px}
+.pm-item{display:flex;align-items:center;gap:10px;width:100%;padding:9px 10px;
+  background:none;border:none;border-radius:9px;cursor:pointer;font-family:inherit;
+  font-size:13px;color:var(--ink);text-decoration:none;text-align:left}
+.pm-item:hover{background:var(--accent-bg)}
+.pm-item .ic{width:18px;text-align:center;flex-shrink:0}
+.pm-item .sub{margin-left:auto;font-size:11px;color:var(--ink-3)}
+.pm-item.danger{color:var(--danger)}
+.pm-sep{height:1px;background:var(--border-2);margin:4px 6px}
+.pm-back{font-size:12px;color:var(--ink-2)}
+.info-body{font-size:14px;line-height:1.7;color:var(--ink);white-space:pre-line;margin-top:6px}
+.info-links{display:flex;flex-direction:column;gap:6px;margin-top:14px}
+.info-links a{color:var(--accent);text-decoration:none;font-size:13px}
 .sb-av{width:34px;height:34px;border-radius:50%;display:flex;align-items:center;
   justify-content:center;font-size:14px;font-weight:700;color:#fff;flex-shrink:0}
 .sb-uname{font-size:13px;font-weight:600;color:var(--ink);
@@ -294,13 +321,26 @@ html,body{height:100%;font-family:'Segoe UI',system-ui,sans-serif;font-size:15px
 #mob-bg{display:none;position:fixed;inset:0;z-index:15;
   background:rgba(0,0,0,.45);backdrop-filter:blur(2px)}
 @media(max-width:768px){
-  #sidebar{position:fixed;top:0;left:0;height:100vh;
+  #sidebar{position:fixed;top:0;left:0;height:100vh;height:var(--app-h,100dvh);
     transform:translateX(-100%);transition:transform .28s ease;
     width:268px!important;min-width:268px!important;z-index:30}
   #sidebar.open{transform:translateX(0)}
   #mob-bg.show{display:block}
   #msgs-wrap{padding:12px 10px 6px}
   .bwrap{max-width:88%}
+  /* iOS 16px dan kichik maydonda fokusda sahifani kattalashtiradi */
+  input,textarea,select,#question,.field input{font-size:16px!important}
+  html,body{overflow-x:hidden;-webkit-text-size-adjust:100%;text-size-adjust:100%}
+  #topbar{padding:8px 10px;gap:6px;min-width:0}
+  .tb-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .theme-toggle .t-label{display:none}
+  .theme-toggle{padding:5px 9px}
+  #inp-area{padding:6px 8px calc(8px + env(safe-area-inset-bottom))}
+  .inp-hint{display:none}
+  .overlay{align-items:flex-start;overflow-y:auto;padding:12px}
+  .modal{padding:22px 16px;margin:auto 0}
+  pre,table{max-width:100%}
+  .bubble{overflow-x:auto}
 }
 
 @keyframes slideUp{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}
@@ -459,13 +499,46 @@ html,body{height:100%;font-family:'Segoe UI',system-ui,sans-serif;font-size:15px
       </div>
       <button type="submit" class="btn-primary" id="auth-btn">Kirish</button>
     </form>
+    <form id="code-form" onsubmit="submitCode(event)" style="display:none">
+      <p class="modal-sub" id="code-info" style="margin-bottom:10px"></p>
+      <div class="field">
+        <label>Tasdiqlash kodi</label>
+        <input type="text" id="inp-code" placeholder="123456" inputmode="numeric"
+          autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required>
+      </div>
+      <button type="submit" class="btn-primary" id="code-btn">Tasdiqlash</button>
+      <button type="button" class="btn-primary" style="background:transparent;color:var(--accent);margin-top:6px"
+        onclick="showCodeStep(false)">← Orqaga</button>
+    </form>
     <p class="auth-err" id="auth-err"></p>
+  </div>
+</div>
+
+<div class="overlay hidden" id="info-overlay" onclick="if(event.target===this)closeInfo()">
+  <div class="modal">
+    <button class="modal-x" onclick="closeInfo()" aria-label="Yopish">✕</button>
+    <div class="modal-title" id="info-title" style="margin-bottom:10px"></div>
+    <div id="info-content"></div>
   </div>
 </div>
 
 <input type="hidden" id="gci" value="{{ google_client_id }}">
 
 <script>
+/* ─── MOBIL BALANDLIK (klaviatura chiqqanda ekranga moslash) ─── */
+(function(){
+  const vv = window.visualViewport;
+  function fit(){
+    const h = vv ? vv.height : window.innerHeight;
+    document.documentElement.style.setProperty('--app-h', h + 'px');
+    if (vv && vv.offsetTop) window.scrollTo(0, 0);
+  }
+  fit();
+  (vv || window).addEventListener('resize', fit);
+  if (vv) vv.addEventListener('scroll', fit);
+  window.addEventListener('orientationchange', () => setTimeout(fit, 300));
+})();
+
 /* ─── STATE ─────────────────────────────── */
 const S = {
   token:  localStorage.getItem('uc_token'),
@@ -542,6 +615,8 @@ async function loadConfig() {
       const d = await r.json();
       S.cfg.allow_guest    = d.allow_guest_chat !== false;
       S.cfg.allow_register = d.allow_register !== false;
+      for (const k of ['site_title','site_description','about_text','support_email','support_telegram','support_phone','website_url'])
+        S.cfg[k] = d[k] || '';
       S.cfg.google_client_id = d.google_client_id || document.getElementById('gci').value;
       // Show Google button if client id set
       if (S.cfg.google_client_id) {
@@ -592,7 +667,8 @@ async function submitAuth(e) {
       : { email: fv('inp-email'), full_name: fv('inp-name'), password: fv('inp-pw') };
     const res  = await api(url, 'POST', body);
     const data = await res.json();
-    if (!res.ok) { setErr(data.detail || JSON.stringify(data)); return; }
+    if (data.need_code) { showCodeStep(true, data.email, data.detail); return; }
+    if (!res.ok) { setErr(data.detail || Object.values(data).flat().join(' ') || 'Xatolik'); return; }
     saveAuth(data);
     closeAuth(); updateSidebar(); updateGreeting(); loadSessions();
     toast(S.mode==='login' ? 'Xush kelibsiz! 👋' : "Ro'yxatdan o'tdingiz! 🎉", 'ok');
@@ -601,6 +677,31 @@ async function submitAuth(e) {
     btn.disabled = false;
     btn.textContent = S.mode==='login' ? 'Kirish' : "Ro'yxatdan o'tish";
   }
+}
+function showCodeStep(on, email, info) {
+  S.pendingEmail = on ? email : null;
+  document.getElementById('auth-form').style.display = on ? 'none' : '';
+  document.getElementById('code-form').style.display = on ? '' : 'none';
+  document.querySelector('.tabs').style.display = on ? 'none' : '';
+  if (on) {
+    document.getElementById('code-info').textContent = info || (email + ' manziliga kod yuborildi');
+    const c = document.getElementById('inp-code'); c.value = ''; setTimeout(() => c.focus(), 50);
+  }
+  setErr('');
+}
+async function submitCode(e) {
+  e.preventDefault();
+  const btn = document.getElementById('code-btn');
+  btn.disabled = true; setErr('');
+  try {
+    const res  = await api('/api/auth/register/verify/', 'POST', { email: S.pendingEmail, code: fv('inp-code') });
+    const data = await res.json();
+    if (!res.ok) { setErr(data.detail || 'Xatolik'); return; }
+    saveAuth(data); showCodeStep(false);
+    closeAuth(); updateSidebar(); updateGreeting(); loadSessions();
+    toast("Ro'yxatdan o'tdingiz! 🎉", 'ok');
+  } catch (err) { setErr('Xato: ' + err.message);
+  } finally { btn.disabled = false; }
 }
 function saveAuth(data) {
   S.token = data.access_token; S.user = data.user;
@@ -666,17 +767,106 @@ function updateSidebar() {
     avHtml = `<div class="sb-av" style="background:${color}">${initial}</div>`;
   }
   foot.innerHTML = `
-    <div class="sb-urow">
+    <div class="pmenu hidden" id="pmenu" role="menu"></div>
+    <button class="sb-urow" id="pm-btn" onclick="togglePMenu(event)" aria-haspopup="menu">
       ${avHtml}
       <div style="min-width:0;flex:1">
         <div class="sb-uname">${esc(S.user.full_name)}${S.user.is_admin?'<span style="color:var(--accent);font-size:10px;margin-left:4px">★</span>':''}</div>
         <div class="sb-uemail">${esc(S.user.email)}</div>
       </div>
-    </div>
-    <div class="sb-links">
-      ${S.user.is_admin?'<a href="/panel/" class="sb-link" style="color:var(--accent)">🛡 Panel</a>':''}
-      <button class="sb-link" style="color:var(--danger)" onclick="logout()">🚪 Chiqish</button>
-    </div>`;
+      <span class="chev">▲</span>
+    </button>`;
+}
+
+/* ─── PROFIL MENYUSI ────────────────────── */
+function pmItem(ic, label, act, extra='') {
+  return `<button class="pm-item ${extra}" role="menuitem" onclick="${act}"><span class="ic">${ic}</span>${label}</button>`;
+}
+function renderPMenu(view='main') {
+  const m = document.getElementById('pmenu'); if (!m || !S.user) return;
+  const c = S.cfg, dark = document.documentElement.getAttribute('data-theme') === 'dark';
+  if (view === 'help') {
+    const links = [];
+    if (c.support_telegram) links.push(`<a class="pm-item" href="${esc(c.support_telegram)}" target="_blank" rel="noopener"><span class="ic">✈️</span>Telegram orqali yozish</a>`);
+    if (c.support_email)    links.push(`<a class="pm-item" href="mailto:${esc(c.support_email)}?subject=${encodeURIComponent((c.site_title||'UniChat')+' — yordam')}"><span class="ic">✉️</span>Email: ${esc(c.support_email)}</a>`);
+    if (c.support_phone)    links.push(`<a class="pm-item" href="tel:${esc(c.support_phone.replace(/\s/g,''))}"><span class="ic">📞</span>${esc(c.support_phone)}</a>`);
+    if (c.website_url)      links.push(`<a class="pm-item" href="${esc(c.website_url)}" target="_blank" rel="noopener"><span class="ic">🌐</span>Rasmiy sayt</a>`);
+    m.innerHTML = pmItem('←', 'Orqaga', "renderPMenu('main');event.stopPropagation()", 'pm-back') + '<div class="pm-sep"></div>'
+      + (links.join('') || '<p class="sb-empty">Aloqa ma\'lumotlari hali kiritilmagan</p>')
+      + '<div class="pm-sep"></div>' + pmItem('📝', 'Xatolik haqida xabar berish', 'reportProblem()');
+    return;
+  }
+  m.innerHTML = `
+    <div class="pm-head"><div class="e">${esc(S.user.email)}</div>${S.user.is_admin?'<div class="r">★ Administrator</div>':''}</div>
+    ${S.user.is_admin ? `<a class="pm-item" href="/panel/" role="menuitem"><span class="ic">🛡</span>Boshqaruv paneli</a>` : ''}
+    ${pmItem('⚙️', 'Sozlamalar', 'openSettings()')}
+    ${pmItem(dark?'☀️':'🌙', dark?'Yorug\' mavzu':'Qorong\'i mavzu', "toggleTheme();renderPMenu();event.stopPropagation()")}
+    <div class="pm-sep"></div>
+    <button class="pm-item" role="menuitem" onclick="renderPMenu('help');event.stopPropagation()"><span class="ic">❓</span>Yordam va qo'llab-quvvatlash<span class="sub">›</span></button>
+    ${pmItem('ℹ️', 'Biz haqimizda', 'openAbout()')}
+    <div class="pm-sep"></div>
+    ${pmItem('🚪', 'Chiqish', 'closePMenu();logout()', 'danger')}`;
+}
+function togglePMenu(e) {
+  e && e.stopPropagation();
+  const m = document.getElementById('pmenu'); if (!m) return;
+  const open = m.classList.contains('hidden');
+  if (open) renderPMenu();
+  m.classList.toggle('hidden', !open);
+  document.getElementById('pm-btn').classList.toggle('on', open);
+}
+function closePMenu() {
+  const m = document.getElementById('pmenu'); if (!m) return;
+  m.classList.add('hidden');
+  const b = document.getElementById('pm-btn'); if (b) b.classList.remove('on');
+}
+document.addEventListener('click', e => { if (!e.target.closest('#pmenu')) closePMenu(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { closePMenu(); closeInfo(); } });
+
+function openInfo(title, html) {
+  closePMenu();
+  document.getElementById('info-title').textContent = title;
+  document.getElementById('info-content').innerHTML = html;
+  document.getElementById('info-overlay').classList.remove('hidden');
+}
+function closeInfo() { const o = document.getElementById('info-overlay'); if (o) o.classList.add('hidden'); }
+function openAbout() {
+  const c = S.cfg, links = [];
+  if (c.website_url)      links.push(`<a href="${esc(c.website_url)}" target="_blank" rel="noopener">🌐 Rasmiy sayt</a>`);
+  if (c.support_telegram) links.push(`<a href="${esc(c.support_telegram)}" target="_blank" rel="noopener">✈️ Telegram</a>`);
+  if (c.support_email)    links.push(`<a href="mailto:${esc(c.support_email)}">✉️ ${esc(c.support_email)}</a>`);
+  openInfo('Biz haqimizda', `<div class="info-body">${esc(c.about_text || c.site_description || '')}</div>`
+    + (links.length ? `<div class="info-links">${links.join('')}</div>` : ''));
+}
+function openSettings() {
+  openInfo('Sozlamalar', `
+    <form onsubmit="saveProfile(event)">
+      <div class="field"><label>To'liq ism</label>
+        <input type="text" id="set-name" maxlength="150" required value="${esc(S.user.full_name)}"></div>
+      <div class="field"><label>Email</label>
+        <input type="email" value="${esc(S.user.email)}" disabled style="opacity:.6"></div>
+      <button type="submit" class="btn-primary" id="set-btn">Saqlash</button>
+    </form>`);
+}
+async function saveProfile(e) {
+  e.preventDefault();
+  const btn = document.getElementById('set-btn'); btn.disabled = true;
+  try {
+    const r = await api('/api/auth/me/', 'PATCH', { full_name: fv('set-name') });
+    const d = await r.json();
+    if (!r.ok) { toast(d.detail || 'Xatolik', 'err'); return; }
+    S.user = d; localStorage.setItem('uc_user', JSON.stringify(d));
+    updateSidebar(); updateGreeting(); closeInfo(); toast('Saqlandi', 'ok');
+  } catch (err) { toast('Xato: ' + err.message, 'err');
+  } finally { btn.disabled = false; }
+}
+function reportProblem() {
+  const c = S.cfg;
+  if (c.support_telegram) { window.open(c.support_telegram, '_blank', 'noopener'); return; }
+  if (c.support_email) {
+    const body = `Muammo tavsifi:\n\n\n---\nFoydalanuvchi: ${S.user.email}\nSahifa: ${location.href}\nBrauzer: ${navigator.userAgent}`;
+    location.href = `mailto:${c.support_email}?subject=${encodeURIComponent('Xatolik haqida xabar')}&body=${encodeURIComponent(body)}`;
+  }
 }
 
 async function loadSessions() {
@@ -836,7 +1026,7 @@ function appendMsg(role, content, sources, tokens) {
   } else {
     const aid = 'cp_' + Math.random().toString(36).slice(2,7);
     let srcHtml = '';
-    if (sources && sources.length) {
+    if (false && sources && sources.length) { // manbalar ko'rsatilmaydi
       const id = 's' + Math.random().toString(36).slice(2,7);
       srcHtml = `
         <button class="src-btn" onclick="tSrc('${id}')">
@@ -1055,6 +1245,14 @@ function toast(msg,type='ok'){
 
 /* ─── INIT ──────────────────────────────── */
 updateSidebar(); updateGreeting(); sbState(); loadConfig();
+
+if (S.token) {
+  // api() 401 bo'lsa refresh qiladi, bo'lmasa avtomatik logout (bekor qilingan sessiyalar)
+  api('/api/auth/me/')
+    .then(r => r.ok ? r.json() : null)
+    .then(u => { if (u) { S.user = u; localStorage.setItem('uc_user', JSON.stringify(u)); updateSidebar(); } })
+    .catch(() => {});
+}
 
 if (S.user) {
   loadSessions().then(() => {

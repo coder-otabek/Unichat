@@ -2,7 +2,7 @@
 <html lang="uz" data-theme="light">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>{{ site_title }} — Admin Panel</title>
 <link rel="icon" type="image/png" href="/logo/">
 <style>
@@ -186,12 +186,26 @@ nav{
 body{animation:slideUp .3s ease}
 
 @media(max-width:640px){
+  input,textarea,select{font-size:16px!important}
+  html,body{overflow-x:hidden;-webkit-text-size-adjust:100%;text-size-adjust:100%}
+  table{display:block;max-width:100%;overflow-x:auto}
   .wrap{padding:14px 12px}
   nav{padding:10px 14px}
   .stats-grid{grid-template-columns:repeat(2,1fr)}
   .fields-grid{grid-template-columns:1fr}
   .span-2{grid-column:1}
 }
+.llm-banner{display:flex;gap:12px;align-items:flex-start;padding:12px 14px;border-radius:var(--r-sm);
+  margin-bottom:12px;font-size:13px;line-height:1.5;border:1px solid}
+.llm-banner.ok{background:var(--sage-bg);border-color:var(--sage);color:var(--sage)}
+.llm-banner.down{background:var(--danger-bg);border-color:var(--danger);color:var(--danger)}
+.llm-banner b{color:inherit}
+.llm-banner .llm-err{color:var(--ink-2);font-size:12px;margin-top:4px;word-break:break-word}
+.llm-row{flex-wrap:wrap}
+.llm-row .book-info{min-width:180px}
+.llm-key{display:flex;gap:6px;align-items:center;flex:1 1 260px;min-width:0}
+.llm-key input{flex:1;min-width:0}
+.llm-inc{font-size:12px;color:var(--ink-2);padding:6px 0;border-top:1px solid var(--border-2)}
 </style>
 </head>
 <body>
@@ -216,6 +230,19 @@ body{animation:slideUp .3s ease}
   <!-- Stats -->
   <div class="stats-grid" id="stats-grid">
     <div class="stat-card"><div class="stat-icon">⏳</div><div class="stat-val" style="font-size:16px">—</div><div class="stat-label">Yuklanmoqda</div></div>
+  </div>
+
+  <!-- AI holati -->
+  <div class="card" id="llm-card">
+    <div class="card-head">
+      <div><div class="card-title">🤖 AI holati</div>
+        <div class="card-sub">Asosiy AI to'xtasa zaxira provayderlar navbat bilan ishlaydi</div></div>
+      <button class="btn btn-glass btn-sm" onclick="testLLM('primary',this)">Asosiyni tekshirish</button>
+    </div>
+    <div id="llm-banner"></div>
+    <div id="llm-providers"></div>
+    <details style="margin-top:10px"><summary style="cursor:pointer;font-size:12px;color:var(--ink-2)">So'nggi uzilishlar</summary>
+      <div id="llm-incidents"></div></details>
   </div>
 
   <!-- Tabs -->
@@ -359,8 +386,10 @@ function toggleTheme(){
 })();
 
 /* ── Auth check ─────────────────────────────────── */
+let ME=null;
 get('/api/auth/me/').then(r=>r.json()).then(u=>{
   if(!u.is_admin){ location.href='/'; return; }
+  ME=u; if(typeof loadUsers==='function') loadUsers();
   document.getElementById('nav-user').textContent = u.full_name;
 }).catch(()=>location.href='/');
 
@@ -405,7 +434,10 @@ async function loadStats(){
 }
 
 /* ── Books ──────────────────────────────────────── */
+let _booksTimer=null;
 async function loadBooks(){
+  // Bir nechta polling zanjiri yig'ilib qolmasligi uchun
+  clearTimeout(_booksTimer); _booksTimer=null;
   const r = await get('/api/books/');
   if(!r.ok) return;
   const d = await r.json();
@@ -438,12 +470,12 @@ async function loadBooks(){
         </div>
         <div class="book-actions">
           <button class="btn btn-glass btn-sm" onclick="reprocess(${b.id})" title="Qayta ishlash">🔄</button>
-          <button class="btn btn-danger btn-sm" onclick="delBook(${b.id},'${esc(b.title)}')" title="Ochirish">🗑</button>
+          <button class="btn btn-danger btn-sm" data-title="${esc(b.title).replace(/"/g,'&quot;')}" onclick="delBook(${b.id},this.dataset.title)" title="Ochirish">🗑</button>
         </div>
       </div>`;
   }).join('');
   if(books.some(b=>!b.is_processed&&!b.processing_error)){
-    setTimeout(loadBooks, 4000);
+    _booksTimer=setTimeout(loadBooks, 4000);
   }
 }
 
@@ -464,8 +496,12 @@ async function reprocess(id){
 function dzOver(e,over){e.preventDefault();document.getElementById('dz').classList.toggle('drag',over);}
 function dzDrop(e){e.preventDefault();document.getElementById('dz').classList.remove('drag');uploadFiles(e.dataTransfer.files);}
 
+let _uploading=false;
 async function uploadFiles(files){
   if(!files||!files.length) return;
+  if(_uploading){ toast('Oldingi yuklash tugashini kuting','err'); return; }
+  _uploading=true;
+  try{
   const log = document.getElementById('prog-log');
   log.style.display='block'; log.innerHTML='';
   document.getElementById('dz-ico').textContent='⏳';
@@ -478,12 +514,20 @@ async function uploadFiles(files){
       const fd=new FormData(); fd.append('file',f);
       const r=await fetch('/api/books/upload/',{method:'POST',headers:{Authorization:'Bearer '+token},body:fd});
       if(r.ok){ p.textContent=`✅ "${f.name}" yuklandi`; }
-      else{ const d=await r.json(); p.textContent=`❌ "${f.name}": ${d.detail||'Xatolik'}`; p.style.color='var(--danger)'; }
+      else{
+        // Javob JSON bo'lmasligi mumkin (masalan nginx 413/502 HTML sahifasi)
+        const d=await r.json().catch(()=>({}));
+        const msg=d.detail||(r.status===413?'Fayl server chegarasidan katta (413)':r.status===504||r.status===502?`Server javob bermadi (${r.status})`:`Xatolik (${r.status})`);
+        p.textContent=`❌ "${f.name}": ${msg}`; p.style.color='var(--danger)';
+      }
     }catch(e){ p.textContent=`❌ "${f.name}": ${e.message}`; p.style.color='var(--danger)'; }
   }
+  } finally {
+  _uploading=false;
   document.getElementById('dz-ico').textContent='📂';
   document.getElementById('dz-title').textContent='Faylni bu yerga tashlang yoki bosing';
   document.getElementById('fi').value='';
+  }
   loadBooks(); loadStats();
 }
 
@@ -509,8 +553,15 @@ async function loadUsers(){
       <div style="margin-left:auto;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
         <span class="badge ${u.is_active?'badge-ok':'badge-err'}">${u.is_active?'✓ Aktiv':'✕ Nofaol'}</span>
         ${!u.is_admin?`<button class="btn btn-glass btn-sm" onclick="toggleUser(${u.id})">${u.is_active?'Bloklash':'Faollashtirish'}</button>`:''}
+        ${ME&&ME.is_superuser&&!u.is_superuser?`<button class="btn btn-glass btn-sm" onclick="toggleAdmin(${u.id})">${u.is_admin?'Adminlikdan olish':'Admin qilish'}</button>`:''}
       </div>
     </div>`).join('');
+}
+
+async function toggleAdmin(id){
+  const r=await fetch(`/api/panel/users/${id}/admin/`,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'}});
+  if(r.ok){ loadUsers(); loadStats(); toast('Saqlandi'); }
+  else { const d=await r.json().catch(()=>({})); toast(d.detail||'Xatolik','err'); }
 }
 
 async function toggleUser(id){
@@ -611,8 +662,82 @@ function toast(msg,type='ok'){
   setTimeout(()=>el.remove(),2500);
 }
 
+/* ── AI holati ──────────────────────────────────── */
+function fmtT(t){ if(!t) return '—'; const d=new Date(t); return d.toLocaleString('uz-UZ',{dateStyle:'short',timeStyle:'short'}); }
+let llmEditing=false;
+async function loadLLM(){
+  if(llmEditing) return;
+  let d;
+  try{ const r=await get('/api/panel/llm/status/'); if(!r.ok) return; d=await r.json(); }catch(e){ return; }
+  const p=d.primary, inc=d.open_incident;
+  document.getElementById('llm-banner').innerHTML = inc ? `
+    <div class="llm-banner down"><div style="font-size:20px">⚠️</div><div>
+      <b>Asosiy AI (${esc(p.provider)} / ${esc(p.model)}) ishlamayapti</b> — ${fmtT(inc.started_at)} dan beri.<br>
+      Zaxira ${inc.fallback_count} ta javob berdi${inc.served_by?` (oxirgisi: <b>${esc(inc.served_by)}</b>)`:''}${inc.lost_count?`, <b>${inc.lost_count} ta savol javobsiz qoldi</b>`:''}.
+      ${d.active_fallbacks<=1?'<br><b>Diqqat:</b> faqat lokal zaxira tayyor — quyida bepul API kalitlarini kiriting.':''}
+      <div class="llm-err">${esc(inc.last_error)}</div></div></div>` : `
+    <div class="llm-banner ok"><div style="font-size:20px">✅</div><div>
+      <b>Asosiy AI ishlayapti:</b> ${esc(p.provider)} / ${esc(p.model)}.
+      Tayyor zaxiralar: ${d.active_fallbacks} ta.</div></div>`;
+  document.getElementById('llm-providers').innerHTML = d.providers.map((x,i)=>{
+    const st = !x.enabled ? '<span class="badge">o\'chirilgan</span>'
+      : !x.has_key ? '<span class="badge badge-proc">kalit yo\'q</span>'
+      : (x.last_error_at && (!x.last_ok_at || x.last_error_at > x.last_ok_at))
+        ? `<span class="badge badge-err" title="${esc(x.last_error)}">xato</span>`
+        : '<span class="badge badge-ok">tayyor</span>';
+    const keyUI = x.is_local ? '<span class="book-meta">Kalit kerak emas (shu serverda)</span>'
+      : x.key_shared ? '<span class="book-meta">Asosiy sozlamadagi kalit ishlatiladi</span>'
+      : `<div class="llm-key field"><input type="password" id="llm-key-${x.id}" placeholder="${x.key_hint?'Saqlangan: '+esc(x.key_hint):'API kalitni joylang'}"
+           onfocus="llmEditing=true" onblur="llmEditing=false">
+         <button class="btn btn-accent btn-sm" onmousedown="event.preventDefault()" onclick="saveLLMKey(${x.id})">Saqlash</button>
+         ${x.signup_url?`<a class="btn btn-glass btn-sm" href="${esc(x.signup_url)}" target="_blank" rel="noopener">Kalit olish ↗</a>`:''}</div>`;
+    return `<div class="book-row llm-row">
+      <div class="book-icon">${i+1}</div>
+      <div class="book-info"><div class="book-title">${esc(x.name)} ${st}</div>
+        <div class="book-meta">${esc(x.model)} · oxirgi OK: ${fmtT(x.last_ok_at)}</div></div>
+      ${keyUI}
+      <div class="book-actions">
+        <button class="btn btn-glass btn-sm" onclick="testLLM(${x.id},this)" ${x.has_key?'':'disabled'}>Tekshirish</button>
+        <label class="toggle" title="Yoqish/o'chirish"><input type="checkbox" ${x.enabled?'checked':''} onchange="toggleLLM(${x.id},this.checked)"><span class="tslider"></span></label>
+      </div></div>`;
+  }).join('');
+  document.getElementById('llm-incidents').innerHTML = d.incidents.length ? d.incidents.map(i=>`
+    <div class="llm-inc">${i.resolved_at?'✅':'🔴'} ${fmtT(i.started_at)} → ${i.resolved_at?fmtT(i.resolved_at):'davom etmoqda'}
+      · ${esc(i.provider)} · zaxira: ${i.fallback_count} · javobsiz: ${i.lost_count}
+      <div style="color:var(--ink-3)">${esc((i.last_error||'').slice(0,200))}</div></div>`).join('')
+    : '<div class="llm-inc">Hozircha uzilish bo\'lmagan</div>';
+}
+async function postJSON(url,body){
+  return fetch(url,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body)});
+}
+async function saveLLMKey(id){
+  const el=document.getElementById('llm-key-'+id); const v=(el.value||'').trim();
+  if(!v){ toast('Kalitni kiriting','err'); return; }
+  const r=await postJSON(`/api/panel/llm/providers/${id}/`,{api_key:v});
+  llmEditing=false;
+  if(!r.ok){ toast('Saqlanmadi','err'); return; }
+  toast('Saqlandi, tekshirilmoqda…'); await loadLLM(); testLLM(id);
+}
+async function toggleLLM(id,on){
+  const r=await postJSON(`/api/panel/llm/providers/${id}/`,{enabled:on});
+  toast(r.ok?(on?'Yoqildi':'O\'chirildi'):'Xato', r.ok?'ok':'err'); loadLLM();
+}
+async function testLLM(target,btn){
+  if(btn){ btn.disabled=true; btn.dataset.t=btn.textContent; btn.textContent='…'; }
+  try{
+    const r=await postJSON('/api/panel/llm/test/',{target:String(target)});
+    const d=await r.json();
+    if(d.ok) toast(`✓ Ishlayapti (${d.seconds}s)`);
+    else alert('Ishlamadi:\n\n'+(d.error||'noma\'lum xato'));
+  }catch(e){ toast('Tarmoq xatosi','err'); }
+  if(btn){ btn.disabled=false; btn.textContent=btn.dataset.t; }
+  loadLLM();
+}
+
 /* ── Init ───────────────────────────────────────── */
 loadStats();
+loadLLM();
+setInterval(loadLLM,30000);
 loadBooks();
 </script>
 </body>

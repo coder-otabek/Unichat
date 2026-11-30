@@ -46,6 +46,7 @@ INSTALLED_APPS = [
     'apps.books',
     'apps.chat',
     'apps.core',
+    'apps.llmguard',
 ]
 
 MIDDLEWARE = [
@@ -83,6 +84,14 @@ if env('USE_SQLITE'):
     DATABASES = {'default': {
         'ENGINE': 'django.db.backends.sqlite3',
         'NAME'  : BASE_DIR / 'db.sqlite3',
+        # Bir vaqtda ko'p yozuv (kitob yuklash + chunk saqlash) uchun:
+        # WAL — o'quvchilar yozuvchini bloklamaydi; timeout — "database is locked" o'rniga kutadi;
+        # IMMEDIATE — tranzaksiya boshida yozuv qulfini oladi (locked xatolari kamayadi)
+        'OPTIONS': {
+            'timeout': 30,
+            'transaction_mode': 'IMMEDIATE',
+            'init_command': 'PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;',
+        },
     }}
 else:
     _db_url = env('DATABASE_URL', default='')
@@ -119,7 +128,7 @@ MEDIA_ROOT          = BASE_DIR / 'media'
 # ── DRF ──────────────────────────────────────────────────────────────────────
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': [
-        'rest_framework_simplejwt.authentication.JWTAuthentication',
+        'apps.accounts.authentication.VersionedJWTAuthentication',
     ],
     'DEFAULT_PERMISSION_CLASSES': ['rest_framework.permissions.AllowAny'],
     'DEFAULT_RENDERER_CLASSES'  : ['rest_framework.renderers.JSONRenderer'],
@@ -179,3 +188,17 @@ GOOGLE_CLIENT_ID       = env('GOOGLE_CLIENT_ID',          default='')
 
 # ── Security headers ─────────────────────────────────────────
 SECURE_CROSS_ORIGIN_OPENER_POLICY = None
+SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+SECURE_SSL_REDIRECT = env.bool('SECURE_SSL_REDIRECT', default=False)
+SECURE_HSTS_SECONDS = env.int('SECURE_HSTS_SECONDS', default=0)
+SESSION_COOKIE_SECURE = not DEBUG
+CSRF_COOKIE_SECURE = not DEBUG
+
+# ── Email ──
+EMAIL_BACKEND       = env('EMAIL_BACKEND', default='django.core.mail.backends.console.EmailBackend')
+EMAIL_HOST          = env('EMAIL_HOST', default='smtp.gmail.com')
+EMAIL_PORT          = env.int('EMAIL_PORT', default=587)
+EMAIL_USE_TLS       = env.bool('EMAIL_USE_TLS', default=True)
+EMAIL_HOST_USER     = env('EMAIL_HOST_USER', default='')
+EMAIL_HOST_PASSWORD = env('EMAIL_HOST_PASSWORD', default='')
+DEFAULT_FROM_EMAIL  = env('DEFAULT_FROM_EMAIL', default=EMAIL_HOST_USER)

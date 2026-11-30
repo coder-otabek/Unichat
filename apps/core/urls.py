@@ -11,6 +11,7 @@ urlpatterns = [
     path('api/panel/stats/',                      views.panel_stats),
     path('api/panel/users/',                      views.panel_users),
     path('api/panel/users/<int:pk>/toggle/',      views.toggle_user),
+    path('api/panel/users/<int:pk>/admin/',       views.toggle_admin),
     path('api/panel/web-search/toggle/',          views.toggle_web_search),
     path('api/panel/web-search/settings/',        views.update_web_search_settings),
     path('api/panel/rate-limit/toggle/',          views.toggle_rate_limit),

@@ -13,4 +13,5 @@ urlpatterns = [
     path('api/auth/',    include('apps.accounts.urls')),
     path('api/books/',   include('apps.books.urls')),
     path('api/chat/',    include('apps.chat.urls')),
+    path('api/panel/llm/', include('apps.llmguard.urls')),
 ] + static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

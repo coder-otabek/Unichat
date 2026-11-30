@@ -18,6 +18,20 @@ class SiteSettings(models.Model):
     allow_guest_chat = models.BooleanField(default=True, verbose_name='Mehmonlarga ruxsat')
     allow_register   = models.BooleanField(default=True, verbose_name="Ro'yxatdan o'tishga ruxsat")
 
+    # ── Yordam / Biz haqimizda (profil menyusi) ───────────────
+    support_email    = models.CharField(max_length=200, blank=True, default='unichat.uzswlu@gmail.com',
+                                        verbose_name='Yordam emaili')
+    support_telegram = models.CharField(max_length=200, blank=True, default='',
+                                        verbose_name='Yordam Telegram havolasi', help_text='https://t.me/...')
+    support_phone    = models.CharField(max_length=50, blank=True, default='', verbose_name='Yordam telefoni')
+    website_url      = models.CharField(max_length=200, blank=True, default='', verbose_name='Rasmiy sayt')
+    about_text       = models.TextField(blank=True, verbose_name='Biz haqimizda', default=(
+        "UniChat — O'zbekiston davlat jahon tillari universiteti uchun sun'iy intellekt yordamchisi. "
+        "U universitet bilim bazasidagi kitoblar va hujjatlar asosida savollaringizga javob beradi, "
+        "kerak bo'lganda manbalarni ko'rsatadi.\n\n"
+        "Javoblar sun'iy intellekt tomonidan yaratiladi va ba'zan xato bo'lishi mumkin — "
+        "muhim ma'lumotlarni rasmiy manbalardan tekshiring."))
+
     # ── LLM ───────────────────────────────────────────────────
     LLM_PROVIDERS = [
         ('groq',       'Groq'),

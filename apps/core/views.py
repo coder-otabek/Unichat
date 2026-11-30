@@ -34,7 +34,10 @@ def panel(request):
         from rest_framework_simplejwt.tokens import AccessToken
         data = AccessToken(token)
         from apps.accounts.models import User
+        from apps.accounts.authentication import token_is_current
         user = User.objects.get(id=data['user_id'])
+        if not token_is_current(data, user) or not user.is_active:
+            raise Http404
         if not (user.is_staff or user.is_superuser):
             raise Http404
     except Http404:
@@ -92,6 +95,23 @@ def toggle_user(request, pk):
         return Response({'detail': 'Topilmadi'}, status=404)
 
 
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def toggle_admin(request, pk):
+    if not request.user.is_superuser:
+        return Response({'detail': 'Faqat superuser admin tayinlay oladi'}, status=403)
+    from apps.accounts.models import User
+    try:
+        u = User.objects.get(pk=pk)
+    except User.DoesNotExist:
+        return Response({'detail': 'Topilmadi'}, status=404)
+    if u.is_superuser or u.pk == request.user.pk:
+        return Response({'detail': 'Superuser huquqini bu yerdan o\'zgartirib bo\'lmaydi'}, status=400)
+    u.is_staff = not u.is_staff
+    u.save(update_fields=['is_staff'])
+    return Response({'is_staff': u.is_staff})
+
+
 @api_view(['GET'])
 def public_config(request):
     """Frontend uchun ommaviy sozlamalar"""
@@ -105,11 +125,18 @@ def public_config(request):
             'google_client_id':  cfg.google_client_id,
             'allow_web_search':   cfg.allow_web_search,
             'web_search_provider': cfg.web_search_provider,
-            'enable_rate_limit':   cfg.enable_rate_limit,
-            'user_daily_limit':    cfg.user_daily_limit,
-            'user_monthly_limit':  cfg.user_monthly_limit,
-            'guest_daily_limit':   cfg.guest_daily_limit,
-            'limit_exceeded_message': cfg.limit_exceeded_message,
+            # Rate-limit maydonlari modelda hali yo'q — butun config yiqilmasin
+            'enable_rate_limit':   getattr(cfg, 'enable_rate_limit', False),
+            'user_daily_limit':    getattr(cfg, 'user_daily_limit', 20),
+            'user_monthly_limit':  getattr(cfg, 'user_monthly_limit', 100),
+            'guest_daily_limit':   getattr(cfg, 'guest_daily_limit', 5),
+            'limit_exceeded_message': getattr(cfg, 'limit_exceeded_message', 'Bugungi savol limitingiz tugadi.'),
+            'support_email':     cfg.support_email,
+            'support_telegram':  cfg.support_telegram,
+            'support_phone':     cfg.support_phone,
+            'website_url':       cfg.website_url,
+            'about_text':        cfg.about_text,
+            'site_description':  cfg.site_description,
         })
     except Exception:
         return Response({'site_title': 'UniChat', 'allow_guest_chat': True,

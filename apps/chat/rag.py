@@ -9,15 +9,18 @@ logger = logging.getLogger(__name__)
 SYSTEM_BOOK = """Siz UniChat — o'zbek tilidagi bilimli AI yordamchisiz.
 Berilgan kitob bo'laklari asosida to'liq va aniq javob bering.
 Javobni o'zbek tilida yozing. Markdown formatlashdan foydalaning.
-Kontekstda ma'lumot bo'lmasa faqat shuni ayting: ma'lumot bazada yo'q."""
+Kontekstda ma'lumot bo'lmasa faqat shuni ayting: ma'lumot bazada yo'q.
+Javobda manba, kitob nomi, sahifa raqami yoki [1] kabi havolalarni ko'rsatmang."""
 
 SYSTEM_WEB = """Siz UniChat — o'zbek tilidagi bilimli AI yordamchisiz.
 Kitob bazasida ma'lumot topilmadi. Quyidagi internet natijalariga asoslanib javob bering.
 Javobni o'zbek tilida, aniq va foydali qilib yozing. Markdown formatlashdan foydalaning.
-Manba sifatida faqat berilgan internet ma'lumotlaridan foydalaning."""
+Manba sifatida faqat berilgan internet ma'lumotlaridan foydalaning.
+Javobda manba, kitob nomi, sahifa raqami yoki [1] kabi havolalarni ko'rsatmang."""
 
 SYSTEM_NONE = """Siz UniChat — o'zbek tilidagi bilimli AI yordamchisiz.
-Javobni o'zbek tilida yozing. Mavzu haqida umumiy bilimingizdan foydalaning."""
+Javobni o'zbek tilida yozing. Mavzu haqida umumiy bilimingizdan foydalaning.
+Javobda manba, kitob nomi, sahifa raqami yoki [1] kabi havolalarni ko'rsatmang."""
 
 PROVIDERS = {
     'openai':    {'base_url': None,                                   'key': 'OPENAI_API_KEY'},
@@ -131,10 +134,8 @@ def ask(question, chunks, history=None):
         content = question
 
     msgs.append({'role':'user','content':content})
-    provider = cfg.llm_provider.lower()
-
-    answer, tokens = (_anthropic(msgs, cfg) if provider == 'anthropic'
-                      else _openai_compat(msgs, cfg, provider))
+    from apps.llmguard.router import complete
+    answer, tokens = complete(msgs, cfg, lambda: primary_call(msgs, cfg))
 
     # Manba
     if chunks:
@@ -147,7 +148,16 @@ def ask(question, chunks, history=None):
     return answer, tokens, sources
 
 
-def _openai_compat(msgs, cfg, provider):
+def primary_call(msgs, cfg, max_tokens=None):
+    """SiteSettings dagi asosiy provayderga so'rov (odatda Groq)."""
+    provider = cfg.llm_provider.lower()
+    if provider == 'anthropic':
+        return _anthropic(msgs, cfg, max_tokens)
+    return _openai_compat(msgs, cfg, provider, max_tokens)
+
+
+def _openai_compat(msgs, cfg, provider, max_tokens=None):
+    from apps.llmguard.router import PRIMARY_TIMEOUT
     from openai import OpenAI
     p = PROVIDERS.get(provider, PROVIDERS['groq'])
     key_attr = p['key']
@@ -156,19 +166,22 @@ def _openai_compat(msgs, cfg, provider):
         'DEEPSEEK_API_KEY':'deepseek_api_key','TOGETHER_API_KEY':'together_api_key',
         'OPENROUTER_API_KEY':'openrouter_api_key',
     }.get(key_attr,'groq_api_key'), '') if key_attr else 'ollama'
-    client = OpenAI(api_key=api_key or 'no-key', base_url=p['base_url'])
+    client = OpenAI(api_key=api_key or 'no-key', base_url=p['base_url'],
+                    timeout=PRIMARY_TIMEOUT, max_retries=0)
     r = client.chat.completions.create(
         model=cfg.llm_model, messages=msgs,
-        temperature=cfg.llm_temperature, max_tokens=cfg.llm_max_tokens)
+        temperature=cfg.llm_temperature, max_tokens=max_tokens or cfg.llm_max_tokens)
     return r.choices[0].message.content, (r.usage.total_tokens if r.usage else 0)
 
 
-def _anthropic(msgs, cfg):
+def _anthropic(msgs, cfg, max_tokens=None):
     import anthropic
+    from apps.llmguard.router import PRIMARY_TIMEOUT
     sys = next((m['content'] for m in msgs if m['role']=='system'), '')
     chat = [m for m in msgs if m['role']!='system']
-    r = anthropic.Anthropic(api_key=cfg.anthropic_api_key).messages.create(
-        model=cfg.llm_model, max_tokens=cfg.llm_max_tokens, system=sys, messages=chat)
+    r = anthropic.Anthropic(api_key=cfg.anthropic_api_key, timeout=PRIMARY_TIMEOUT,
+                            max_retries=0).messages.create(
+        model=cfg.llm_model, max_tokens=max_tokens or cfg.llm_max_tokens, system=sys, messages=chat)
     return r.content[0].text, (r.usage.input_tokens or 0)+(r.usage.output_tokens or 0)
 
 

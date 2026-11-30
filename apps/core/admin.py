@@ -6,7 +6,8 @@ from .models import SiteSettings
 class SiteSettingsAdmin(admin.ModelAdmin):
     fieldsets = (
         ('🌐 Sayt', {
-            'fields': ('logo', 'site_title', 'site_description', 'allow_guest_chat', 'allow_register')
+            'fields': ('logo', 'site_title', 'site_description', 'allow_guest_chat', 'allow_register',
+                       'support_email', 'support_telegram', 'support_phone', 'website_url', 'about_text')
         }),
         ('🤖 AI Provayder', {
             'fields': ('llm_provider', 'llm_model', 'llm_temperature', 'llm_max_tokens'),

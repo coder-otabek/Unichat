@@ -30,6 +30,10 @@ def book_upload(request):
         return Response({'detail':f'"{ext}" qo\'llab-quvvatlanmaydi'}, status=400)
     if f.size > settings.MAX_FILE_MB * 1024 * 1024:
         return Response({'detail':f'Fayl {settings.MAX_FILE_MB}MB dan katta'}, status=400)
+    # Takroriy yuklashni oldini olamiz (bir nechta admin bir xil faylni yuklasa)
+    dup = Book.objects.filter(original_name=f.name, file_size=f.size).first()
+    if dup:
+        return Response({'detail':f'Bu fayl allaqachon yuklangan (#{dup.id}). Kerak bo\'lsa "Qayta ishlash" ni bosing', 'id':dup.id}, status=409)
     book = Book.objects.create(
         title=f.name.rsplit('.',1)[0], original_name=f.name,
         file=f, file_type=ext, file_size=f.size, uploaded_by=request.user

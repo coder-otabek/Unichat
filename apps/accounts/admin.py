@@ -1,6 +1,6 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as Base
-from .models import User
+from .models import User, EmailVerification
 
 @admin.register(User)
 class UserAdmin(Base):
@@ -16,3 +16,10 @@ class UserAdmin(Base):
         ('Vaqt',         {'fields':('date_joined','last_login')}),
     )
     add_fieldsets = ((None,{'classes':('wide',),'fields':('email','full_name','password1','password2','is_staff')}),)
+
+
+@admin.register(EmailVerification)
+class EmailVerificationAdmin(admin.ModelAdmin):
+    list_display  = ['email', 'full_name', 'attempts', 'created_at']
+    search_fields = ['email']
+    exclude       = ['password', 'code_hash']

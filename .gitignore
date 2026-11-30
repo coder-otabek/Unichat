@@ -57,3 +57,13 @@ staticfiles/
 # ── Loglar ──
 *.log
 logs/
+# ── Serverdagi vaqtinchalik fayllar ──
+*.bak
+*.bak[0-9]*
+*.bak-*
+db.sqlite3*
+wget-log*
+/index.html
+/index.html.*
+/accounts/
+ystemctl*

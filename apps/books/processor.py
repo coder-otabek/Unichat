@@ -2,17 +2,29 @@
 Kitobni qayta ishlash: matn → bo'laklash → embedding → saqlash
 """
 import logging
+import os
 import threading
 from django.conf import settings
+from django.db import close_old_connections, connection, transaction
 
 # ── Model keshi — bir marta yuklanadi, xotirada saqlanadi ─────
 _embed_model_cache = {}
+_embed_model_lock  = threading.Lock()   # warmup + bir nechta upload bir vaqtda yuklamasin
+
+# Bir worker ichida bir vaqtda faqat 1 ta kitob qayta ishlanadi (CPU/RAM va SQLite yozuv
+# raqobatini kamaytiradi). Qolganlari navbatda kutadi.
+_process_sem = threading.BoundedSemaphore(1)
+
 
 def _get_embed_model(model_name: str):
-    if model_name not in _embed_model_cache:
-        from sentence_transformers import SentenceTransformer
-        _embed_model_cache[model_name] = SentenceTransformer(model_name)
-    return _embed_model_cache[model_name]
+    m = _embed_model_cache.get(model_name)
+    if m is not None:
+        return m
+    with _embed_model_lock:
+        if model_name not in _embed_model_cache:
+            from sentence_transformers import SentenceTransformer
+            _embed_model_cache[model_name] = SentenceTransformer(model_name)
+        return _embed_model_cache[model_name]
 
 logger = logging.getLogger(__name__)
 
@@ -24,9 +36,11 @@ def process_async(book_id: int):
 
 def _run(book_id):
     from apps.books.models import Book
+    close_old_connections()
     try:
-        book = Book.objects.get(pk=book_id)
-        _process(book)
+        with _process_sem:
+            book = Book.objects.get(pk=book_id)
+            _process(book)
         logger.info(f'Book {book_id} "{book.title}" muvaffaqiyatli qayta ishlandi')
     except Exception as e:
         import traceback
@@ -40,6 +54,9 @@ def _run(book_id):
             )
         except Exception:
             pass
+    finally:
+        # Fon oqimidagi DB ulanishini yopamiz (aks holda ochiq qolib ketadi)
+        connection.close()
 
 
 def _process(book):
@@ -65,8 +82,8 @@ def _process(book):
     if len(embeddings) != len(chunks):
         raise ValueError(f'Embedding soni ({len(embeddings)}) bo\'laklar soniga ({len(chunks)}) mos kelmadi')
 
-    # 4. Saqlash
-    BookChunk.objects.filter(book=book).delete()
+    # 4. Saqlash — bitta tranzaksiyada (qayta ishlash bir vaqtda ikki marta ketsa ham
+    # bo'laklar takrorlanmaydi, xato bo'lsa eski bo'laklar saqlanib qoladi)
     objs = [
         BookChunk(
             book=book,
@@ -77,12 +94,14 @@ def _process(book):
         )
         for i, (c, e) in enumerate(zip(chunks, embeddings))
     ]
-    BookChunk.objects.bulk_create(objs, batch_size=200)
+    with transaction.atomic():
+        BookChunk.objects.filter(book=book).delete()
+        BookChunk.objects.bulk_create(objs, batch_size=200)
 
-    book.chunk_count = len(objs)
-    book.is_processed = True
-    book.processing_error = ''
-    book.save(update_fields=['chunk_count', 'is_processed', 'processing_error'])
+        book.chunk_count = len(objs)
+        book.is_processed = True
+        book.processing_error = ''
+        book.save(update_fields=['chunk_count', 'is_processed', 'processing_error'])
 
 
 # ── Matn ajratish ─────────────────────────────────────────────────────────────
@@ -120,6 +139,11 @@ def _pdf(path, book):
                         pages.append({'text': text, 'page': i + 1})
                 except Exception:
                     continue
+        # Skanerlangan PDF (matn qatlami yo'q yoki juda kam) — OCR bilan to'ldiramiz
+        if total and len(pages) < total * 0.3:
+            have = {p['page'] for p in pages}
+            pages += _ocr_pdf(path, [i for i in range(1, total + 1) if i not in have])
+            pages.sort(key=lambda p: p['page'])
         return pages
     except ImportError:
         raise ValueError('PyPDF2 o\'rnatilmagan: pip install PyPDF2')
@@ -127,18 +151,86 @@ def _pdf(path, book):
         raise ValueError(f'PDF o\'qish xatosi: {e}')
 
 
+# Yozuv (script) bo'yicha tillar — aralash tillar harflarni chalkashtiradi
+OCR_LANGS_BY_SCRIPT = {
+    'Latin':    'uzb+eng+spa+fra+deu+tur',
+    'Cyrillic': 'uzb_cyrl+rus',
+    'Arabic':   'ara',
+}
+OCR_LANGS_DEFAULT = 'uzb_cyrl+uzb+rus+eng'
+OCR_DPI     = 200
+OCR_WORKERS = 6
+
+
+def _ocr_pdf(path, page_numbers):
+    """Rasm ko'rinishidagi sahifalarni Tesseract bilan o'qiydi"""
+    if not page_numbers:
+        return []
+    try:
+        import pytesseract
+        from pdf2image import convert_from_path
+    except ImportError:
+        logger.warning('OCR uchun pytesseract/pdf2image o\'rnatilmagan')
+        return []
+    from concurrent.futures import ThreadPoolExecutor
+    os.environ.setdefault('OMP_THREAD_LIMIT', '1')   # har bir tesseract 1 yadro
+
+    def render(n):
+        return convert_from_path(path, dpi=OCR_DPI, first_page=n, last_page=n)[0]
+
+    # Kitob yozuvini bir nechta sahifa bo'yicha ko'pchilik ovozi bilan aniqlaymiz
+    from collections import Counter
+    votes = Counter()
+    step = max(1, len(page_numbers) // 6)
+    for n in page_numbers[step // 2::step][:6]:
+        try:
+            votes[pytesseract.image_to_osd(render(n), output_type=pytesseract.Output.DICT).get('script')] += 1
+        except Exception:
+            continue
+    script = votes.most_common(1)[0][0] if votes else None
+    lang = OCR_LANGS_BY_SCRIPT.get(script, OCR_LANGS_DEFAULT)
+    logger.info('OCR yozuvi: %s %s -> %s', script, dict(votes), lang)
+
+    def one(n):
+        try:
+            img = render(n)
+            text = pytesseract.image_to_string(img, lang=lang)
+            return {'text': text, 'page': n} if text.strip() else None
+        except Exception as e:
+            logger.warning('OCR xatosi (%s-sahifa): %s', n, e)
+            return None
+
+    logger.info('OCR boshlandi: %s sahifa', len(page_numbers))
+    with ThreadPoolExecutor(max_workers=OCR_WORKERS) as ex:
+        result = [r for r in ex.map(one, page_numbers) if r]
+    logger.info('OCR tugadi: %s/%s sahifadan matn olindi', len(result), len(page_numbers))
+    return result
+
+
 def _docx(path, book):
     try:
         from docx import Document
+        from docx.oxml.ns import qn
         doc = Document(path)
         paragraphs = [p.text.strip() for p in doc.paragraphs if p.text.strip()]
-        if not paragraphs:
-            # Jadvallarni ham tekshiramiz
-            for table in doc.tables:
-                for row in table.rows:
-                    for cell in row.cells:
-                        if cell.text.strip():
-                            paragraphs.append(cell.text.strip())
+        # Jadvallarni ham doim qo'shamiz (avval faqat paragraf bo'lmasa olinardi)
+        for table in doc.tables:
+            for row in table.rows:
+                for cell in row.cells:
+                    if cell.text.strip():
+                        paragraphs.append(cell.text.strip())
+        # Matn qutilari (text box / shakllar) — taqdimotdan o'tkazilgan DOCX larda butun
+        # matn shu yerda bo'ladi. mc:Fallback ichidagi nusxa takror bo'lmasligi uchun o'tkaziladi.
+        fallback_tag = '{http://schemas.openxmlformats.org/markup-compatibility/2006}Fallback'
+        seen = set(paragraphs)
+        for txbx in doc.element.body.iter(qn('w:txbxContent')):
+            if any(a.tag == fallback_tag for a in txbx.iterancestors()):
+                continue
+            for p in txbx.iter(qn('w:p')):
+                t = ''.join(x.text or '' for x in p.iter(qn('w:t'))).strip()
+                if t and t not in seen:
+                    seen.add(t)
+                    paragraphs.append(t)
         text = '\n'.join(paragraphs)
         return [{'text': text, 'page': None}] if text else []
     except ImportError:
