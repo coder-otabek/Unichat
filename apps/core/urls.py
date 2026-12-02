@@ -8,6 +8,7 @@ urlpatterns = [
     path('avatar/',   avatar_proxy),
     path('logo/',     views.site_logo),
     path('api/config/',                           views.public_config),
+    path('api/report/',                           views.report_problem),
     path('api/panel/stats/',                      views.panel_stats),
     path('api/panel/users/',                      views.panel_users),
     path('api/panel/users/<int:pk>/toggle/',      views.toggle_user),

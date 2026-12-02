@@ -137,6 +137,7 @@ def public_config(request):
             'website_url':       cfg.website_url,
             'about_text':        cfg.about_text,
             'site_description':  cfg.site_description,
+            'help_bot':          __import__('os').environ.get('HELP_BOT_USERNAME', ''),
         })
     except Exception:
         return Response({'site_title': 'UniChat', 'allow_guest_chat': True,
@@ -232,3 +233,52 @@ def update_rate_limit_settings(request):
         return Response({'ok': True})
     except Exception as e:
         return Response({'detail': str(e)}, status=500)
+
+# ─── Xatolik haqida xabar: yordam botiga (Telegram adminlar), bot ishlamasa — emailga ───
+@api_view(['POST'])
+def report_problem(request):
+    import json
+    import os
+    import urllib.request
+    from django.core.cache import cache
+    from django.core.mail import send_mail
+
+    ip = (request.META.get('HTTP_X_FORWARDED_FOR', '').split(',')[0].strip() or request.META.get('REMOTE_ADDR', ''))
+    key = f'report:{ip}'
+    if cache.get(key, 0) >= 5:  # bitta manzildan 10 daqiqada 5 tagacha
+        return Response({'detail': "Juda ko'p xabar. Birozdan keyin urinib ko'ring."}, status=429)
+    text = str(request.data.get('text', '')).strip()
+    if len(text) < 5:
+        return Response({'detail': 'Muammoni qisqacha yozing (kamida 5 belgi).'}, status=400)
+    user = request.user if request.user.is_authenticated else None
+    data = {
+        'text': text[:3000],
+        'email': getattr(user, 'email', '') or str(request.data.get('email', ''))[:200],
+        'name': getattr(user, 'full_name', '') or '',
+        'page': str(request.data.get('page', ''))[:300],
+        'ua': request.META.get('HTTP_USER_AGENT', '')[:200],
+    }
+    cache.set(key, cache.get(key, 0) + 1, 600)
+
+    sent = False
+    url, rkey = os.environ.get('HELP_BOT_URL', 'http://127.0.0.1:8150/report'), os.environ.get('HELP_BOT_KEY', '')
+    if rkey:
+        try:
+            req = urllib.request.Request(url, json.dumps(data).encode(), {'Content-Type': 'application/json', 'X-Report-Key': rkey})
+            with urllib.request.urlopen(req, timeout=8) as r:
+                sent = json.loads(r.read() or b'{}').get('ok', False)
+        except Exception:
+            sent = False
+    if not sent:  # zaxira: yordam emailiga
+        try:
+            from apps.core.models import SiteSettings
+            to = SiteSettings.get().support_email
+            if to:
+                body = f"{data['text']}\n\n---\nFoydalanuvchi: {data['name']} {data['email']}\nSahifa: {data['page']}\nBrauzer: {data['ua']}"
+                send_mail('UniChat: xatolik haqida xabar', body, None, [to], fail_silently=False)
+                sent = True
+        except Exception:
+            sent = False
+    if not sent:
+        return Response({'detail': "Xabar yuborilmadi. Birozdan keyin qayta urinib ko'ring."}, status=503)
+    return Response({'ok': True})

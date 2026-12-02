@@ -788,7 +788,8 @@ function renderPMenu(view='main') {
   if (view === 'help') {
     const links = [];
     if (c.support_telegram) links.push(`<a class="pm-item" href="${esc(c.support_telegram)}" target="_blank" rel="noopener"><span class="ic">✈️</span>Telegram orqali yozish</a>`);
-    if (c.support_email)    links.push(`<a class="pm-item" href="mailto:${esc(c.support_email)}?subject=${encodeURIComponent((c.site_title||'UniChat')+' — yordam')}"><span class="ic">✉️</span>Email: ${esc(c.support_email)}</a>`);
+    if (c.help_bot)         links.push(`<a class="pm-item" href="https://t.me/${esc(c.help_bot)}" target="_blank" rel="noopener"><span class="ic">🤖</span>Yordam boti (Telegram)</a>`);
+    if (c.support_email)    links.push(`<button class="pm-item" role="menuitem" onclick="emailHelp()"><span class="ic">✉️</span>Email: ${esc(c.support_email)}</button>`);
     if (c.support_phone)    links.push(`<a class="pm-item" href="tel:${esc(c.support_phone.replace(/\s/g,''))}"><span class="ic">📞</span>${esc(c.support_phone)}</a>`);
     if (c.website_url)      links.push(`<a class="pm-item" href="${esc(c.website_url)}" target="_blank" rel="noopener"><span class="ic">🌐</span>Rasmiy sayt</a>`);
     m.innerHTML = pmItem('←', 'Orqaga', "renderPMenu('main');event.stopPropagation()", 'pm-back') + '<div class="pm-sep"></div>'
@@ -834,7 +835,7 @@ function openAbout() {
   const c = S.cfg, links = [];
   if (c.website_url)      links.push(`<a href="${esc(c.website_url)}" target="_blank" rel="noopener">🌐 Rasmiy sayt</a>`);
   if (c.support_telegram) links.push(`<a href="${esc(c.support_telegram)}" target="_blank" rel="noopener">✈️ Telegram</a>`);
-  if (c.support_email)    links.push(`<a href="mailto:${esc(c.support_email)}">✉️ ${esc(c.support_email)}</a>`);
+  if (c.support_email)    links.push(`<a href="#" onclick="emailHelp();return false">✉️ ${esc(c.support_email)}</a>`);
   openInfo('Biz haqimizda', `<div class="info-body">${esc(c.about_text || c.site_description || '')}</div>`
     + (links.length ? `<div class="info-links">${links.join('')}</div>` : ''));
 }
@@ -860,13 +861,45 @@ async function saveProfile(e) {
   } catch (err) { toast('Xato: ' + err.message, 'err');
   } finally { btn.disabled = false; }
 }
+/* Email: mailto pochta ilovasi sozlanmagan qurilmada hech narsa qilmaydi — shuning uchun tanlov: Gmail, ilova, nusxalash */
+function emailHelp(subject) {
+  const c = S.cfg, to = c.support_email || '', su = subject || ((c.site_title || 'UniChat') + ' — yordam');
+  const gmail = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(to)}&su=${encodeURIComponent(su)}`;
+  openInfo('Email orqali yozish', `
+    <div class="info-body">Yordam emaili: <b>${esc(to)}</b></div>
+    <div class="info-links">
+      <a href="${gmail}" target="_blank" rel="noopener">📧 Gmail orqali yozish</a>
+      <a href="mailto:${esc(to)}?subject=${encodeURIComponent(su)}">✉️ Pochta ilovasida ochish</a>
+      <a href="#" onclick="copyEmail();return false">📋 Emailni nusxalash</a>
+    </div>`);
+}
+async function copyEmail() {
+  const to = S.cfg.support_email || '';
+  try { await navigator.clipboard.writeText(to); toast('Email nusxalandi', 'ok'); }
+  catch (_) { prompt('Emailni nusxalang:', to); }
+}
+/* Xatolik haqida xabar: sayt ichidagi forma -> yordam boti -> Telegramdagi adminlar (bot ishlamasa — emailga) */
 function reportProblem() {
   const c = S.cfg;
-  if (c.support_telegram) { window.open(c.support_telegram, '_blank', 'noopener'); return; }
-  if (c.support_email) {
-    const body = `Muammo tavsifi:\n\n\n---\nFoydalanuvchi: ${S.user.email}\nSahifa: ${location.href}\nBrauzer: ${navigator.userAgent}`;
-    location.href = `mailto:${c.support_email}?subject=${encodeURIComponent('Xatolik haqida xabar')}&body=${encodeURIComponent(body)}`;
-  }
+  openInfo('Xatolik haqida xabar', `
+    <form onsubmit="sendReport(event)">
+      <div class="field"><label>Nima bo'ldi?</label>
+        <textarea id="rp-text" rows="5" maxlength="3000" required placeholder="Masalan: savol yuborsam javob kelmayapti, xato chiqyapti…" style="width:100%;resize:vertical"></textarea></div>
+      <button type="submit" class="btn-primary" id="rp-btn">Yuborish</button>
+      ${c.help_bot ? `<p class="sb-empty" style="margin-top:10px">Yoki Telegramda yozing: <a href="https://t.me/${esc(c.help_bot)}" target="_blank" rel="noopener">@${esc(c.help_bot)}</a></p>` : ''}
+    </form>`);
+  setTimeout(() => { const t = document.getElementById('rp-text'); t && t.focus(); }, 50);
+}
+async function sendReport(e) {
+  e.preventDefault();
+  const btn = document.getElementById('rp-btn'); btn.disabled = true;
+  try {
+    const r = await api('/api/report/', 'POST', { text: fv('rp-text'), page: location.href });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { toast(d.detail || 'Yuborilmadi', 'err'); return; }
+    closeInfo(); toast('Rahmat! Xabaringiz adminlarga yuborildi', 'ok');
+  } catch (err) { toast('Xato: ' + err.message, 'err');
+  } finally { btn.disabled = false; }
 }
 
 async function loadSessions() {
