@@ -219,6 +219,24 @@ def _clean_history(history):
     return out
 
 
+UNI = "O'zbekiston davlat jahon tillari universiteti (O'zDJTU)"
+
+
+def _expand(question):
+    """UniChat — O'zDJTU yordamchisi: "O'zDJTU" qisqartmasi va boshqa nom aytilmagan "universitet"
+    shu universitet deb tushuniladi ("universitet rektori kim" -> O'zDJTU rektori)."""
+    import re
+    from apps.books.index import tokens
+    toks = tokens(question)
+    if any(t in ('ozdjtu', 'uzswlu') for t in toks):
+        return question + ' — ' + UNI
+    if any(t.startswith('univers') for t in toks):
+        words = re.findall(r"[^\W\d_][\w'ʻ’`]*", question)[1:]
+        if not any(w[0].isupper() for w in words):   # boshqa nom (Harvard, Koreya, NamDU...) yo'q
+            return question + ' — ' + UNI
+    return question
+
+
 def retrieve(question, book_ids=None):
     from apps.books import index
     from apps.books.models import Book
@@ -237,6 +255,7 @@ def retrieve(question, book_ids=None):
         return []
     titles = dict(books)
     k = max(cfg.top_k, 5)
+    question = _expand(question)
     qemb = index.embed_query(question)
 
     # savolda kitob nomi aytilgan bo'lsa ("O'tkan kunlar qahramonlari") — o'sha kitobdan ham olinadi
@@ -244,6 +263,9 @@ def retrieve(question, book_ids=None):
     named_hits = index.search(qemb, named, k=4) if named else []
     cand = dict(index.search(qemb, titles.keys(), k=300))
     cand.update(named_hits)
+    # qisqartma va nomlar ("O'zDJTU", "BMT") vektorda yaxshi tanilmaydi — so'z bo'yicha ham olinadi
+    kw_ids = [i for i in index.keyword_search(question, titles.keys()) if i not in cand]
+    cand.update(zip(kw_ids, index.vec_scores(kw_ids, qemb)))
     rows = index.fetch(list(cand))
     pids = [p for p in cand if p in rows]
 

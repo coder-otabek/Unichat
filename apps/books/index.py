@@ -84,7 +84,33 @@ def _connect(root=ROOT, ro=False):
     con.execute('CREATE TABLE IF NOT EXISTS passages(id INTEGER PRIMARY KEY, book_id INTEGER, page INTEGER, text TEXT)')
     con.execute('CREATE INDEX IF NOT EXISTS passages_book ON passages(book_id)')
     con.execute('CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v INTEGER)')
+    # so'z bo'yicha qidiruv: matn lotinga o'girilgan, tutuq belgisiz (o'zdjtu = ўздж = ozdjtu)
+    con.execute("CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(body, content='', contentless_delete=1)")
     return con
+
+
+def _delete(con, book_id):
+    con.execute('DELETE FROM fts WHERE rowid IN (SELECT id FROM passages WHERE book_id=?)', (book_id,))
+    con.execute('DELETE FROM passages WHERE book_id=?', (book_id,))
+
+
+def build_fts(root=ROOT):
+    """So'z indeksini mavjud parchalardan qaytadan to'ldiradi."""
+    with _locked(root):
+        con = _connect(root)
+        try:
+            with con:
+                con.execute("DELETE FROM fts")
+                cur = con.execute('SELECT id, text FROM passages')
+                while True:
+                    rows = cur.fetchmany(5000)
+                    if not rows:
+                        break
+                    con.executemany('INSERT INTO fts(rowid, body) VALUES(?,?)',
+                                    [(i, ' '.join(tokens(t))) for i, t in rows])
+            con.execute("INSERT INTO fts(fts) VALUES('optimize')")
+        finally:
+            con.close()
 
 
 @contextmanager
@@ -112,9 +138,11 @@ def write(book_id, passages, vecs, root=ROOT):
             with open(path, 'ab') as f:
                 f.write(np.ascontiguousarray(vecs, dtype=np.float16).tobytes())
             with con:
-                con.execute('DELETE FROM passages WHERE book_id=?', (book_id,))
+                _delete(con, book_id)
                 con.executemany('INSERT INTO passages VALUES(?,?,?,?)',
                                 [(start + i, book_id, p, t) for i, (p, t) in enumerate(passages)])
+                con.executemany('INSERT INTO fts(rowid, body) VALUES(?,?)',
+                                [(start + i, ' '.join(tokens(t))) for i, (_, t) in enumerate(passages)])
                 _bump(con)
         finally:
             con.close()
@@ -137,7 +165,7 @@ def remove_book(book_id):
         con = _connect()
         try:
             with con:
-                con.execute('DELETE FROM passages WHERE book_id=?', (book_id,))
+                _delete(con, book_id)
                 _bump(con)
         finally:
             con.close()
@@ -199,6 +227,34 @@ def search(qvec, allowed_books, k=20):
     top = np.argpartition(-scores, k - 1)[:k]
     top = top[np.argsort(-scores[top])]
     return [(int(i), float(scores[i])) for i in top]
+
+
+def keyword_search(question, allowed_books, k=40):
+    """[passage_id] — savoldagi muhim so'zlar (qo'shimchasiz) uchraydigan parchalar."""
+    kw = keywords(question)
+    s = _load()
+    if not kw or not s or not s['n']:
+        return []
+    terms = ' OR '.join('"%s"*' % w[:max(4, len(w) - 3)] if len(w) > 4 else '"%s"*' % w for w in kw)
+    con = _connect(ro=True)
+    try:
+        ids = [r[0] for r in con.execute('SELECT rowid FROM fts WHERE fts MATCH ? ORDER BY rank LIMIT ?',
+                                         (terms, k * 3))]
+    except sqlite3.OperationalError:
+        return []   # so'z indeksi hali yo'q
+    finally:
+        con.close()
+    allowed = set(allowed_books)
+    ids = [i for i in ids if i < s['n'] and s['book_of'][i] in allowed][:k]
+    return ids
+
+
+def vec_scores(ids, qvec):
+    """Berilgan parchalarning savol vektoriga o'xshashligi."""
+    s = _load()
+    if not ids or not s or not s['n']:
+        return []
+    return [float(x) for x in s['mm'][np.array(ids)].astype(np.float32) @ qvec]
 
 
 def fetch(ids):
@@ -276,7 +332,8 @@ _STOP = {'haqida', 'haqidagi', 'malumot', 'malumotlar', 'ber', 'bering', 'beraol
          'kim', 'kimlar', 'qachon', 'qayer', 'qayerda', 'qanday', 'qaysi', 'necha', 'nechta', 'nechanchi', 'va',
          'bilan', 'uchun', 'bu', 'shu', 'ham', 'yoki', 'edi', 'kerak', 'menga', 'iltimos', 'aytib', 'ayt', 'haqda',
          'chto', 'kto', 'kogda', 'kak', 'gde', 'pochemu', 'skolko', 'ob', 'pro', 'eto', 'what', 'who', 'when', 'how',
-         'the', 'is', 'are', 'about', 'tell', 'me'}
+         'the', 'is', 'are', 'about', 'tell', 'me', 'bilish', 'bilishni', 'bilmoqchiman', 'xohlayman', 'istayman',
+         'tushuntir', 'tushuntirib', 'gapirib', 'kerakli'}
 
 
 def keywords(question):

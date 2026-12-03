@@ -26,4 +26,11 @@ class CoreConfig(AppConfig):
                                              'paraphrase-multilingual-MiniLM-L12-v2'))
             except Exception:
                 pass
+            try:
+                import sys
+                if 'gunicorn' in sys.argv[0]:   # manage.py buyruqlarida emas — ular tez tugaydi
+                    from apps.books.processor import resume_pending
+                    resume_pending()
+            except Exception:
+                pass
         threading.Thread(target=warmup, daemon=True).start()

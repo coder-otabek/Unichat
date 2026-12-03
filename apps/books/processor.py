@@ -29,6 +29,30 @@ def _get_embed_model(model_name: str):
 logger = logging.getLogger(__name__)
 
 
+def resume_pending():
+    """Ishchi qayta ishga tushganda (gunicorn --max-requests) fon oqimi o'ladi va kitob "navbatda"
+    qotib qoladi. Ishga tushishda shunday kitoblar qayta o'qiladi; buni bitta ishchi bajaradi."""
+    import fcntl
+    from apps.books import index
+    from apps.books.models import Book
+    index.ROOT.mkdir(parents=True, exist_ok=True)
+    f = open(index.ROOT / '.resume.lock', 'w')
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        f.close()
+        return
+    try:
+        close_old_connections()
+        ids = list(Book.objects.filter(is_processed=False, processing_error='').values_list('id', flat=True))
+        if ids:
+            logger.info('Navbatda qolgan %s ta kitob qayta o\'qiladi', len(ids))
+        for i in ids:
+            _run(i)
+    finally:
+        f.close()
+
+
 def process_async(book_id: int):
     t = threading.Thread(target=_run, args=(book_id,), daemon=True)
     t.start()
@@ -124,12 +148,13 @@ def _extract(book):
 def _pdf(path, book):
     try:
         import PyPDF2
+    except ImportError:
+        raise ValueError('PyPDF2 o\'rnatilmagan: pip install PyPDF2')
+    try:
         pages = []
         with open(path, 'rb') as f:
             reader = PyPDF2.PdfReader(f)
             total = len(reader.pages)
-            book.page_count = total
-            book.save(update_fields=['page_count'])
             for i, page in enumerate(reader.pages):
                 try:
                     text = page.extract_text() or ''
@@ -137,16 +162,36 @@ def _pdf(path, book):
                         pages.append({'text': text, 'page': i + 1})
                 except Exception:
                     continue
-        # Skanerlangan PDF (matn qatlami yo'q yoki juda kam) — OCR bilan to'ldiramiz
-        if total and len(pages) < total * 0.3:
-            have = {p['page'] for p in pages}
-            pages += _ocr_pdf(path, [i for i in range(1, total + 1) if i not in have])
-            pages.sort(key=lambda p: p['page'])
-        return pages
-    except ImportError:
-        raise ValueError('PyPDF2 o\'rnatilmagan: pip install PyPDF2')
     except Exception as e:
-        raise ValueError(f'PDF o\'qish xatosi: {e}')
+        # PyPDF2 ocha olmagan (oxiri buzilgan va h.k.) fayllarni poppler ko'pincha o'qiydi
+        logger.warning('PyPDF2 xatosi (%s), pdftotext bilan urinamiz', e)
+        pages, total = _pdf_poppler(path)
+        if total is None:
+            raise ValueError(f'PDF o\'qish xatosi: {e}')
+    book.page_count = total
+    book.save(update_fields=['page_count'])
+    # Skanerlangan PDF: matn qatlami yo'q yoki faqat sahifa raqami/suv belgisi kabi qisqa matn bor —
+    # bunday sahifalar OCR bilan o'qiladi
+    good = {p['page'] for p in pages if len(p['text'].strip()) >= 50}
+    if total and len(good) < total * 0.3:
+        pages = [p for p in pages if p['page'] in good]
+        pages += _ocr_pdf(path, [i for i in range(1, total + 1) if i not in good])
+        pages.sort(key=lambda p: p['page'])
+    return pages
+
+
+def _pdf_poppler(path):
+    import subprocess
+    try:
+        out = subprocess.run(['pdftotext', '-enc', 'UTF-8', path, '-'], capture_output=True, timeout=600).stdout
+    except Exception:
+        return [], None
+    parts = out.decode('utf-8', 'replace').split('\f')
+    if parts and not parts[-1].strip():
+        parts.pop()
+    if not parts:
+        return [], None
+    return [{'text': t, 'page': i + 1} for i, t in enumerate(parts) if t.strip()], len(parts)
 
 
 # Yozuv (script) bo'yicha tillar — aralash tillar harflarni chalkashtiradi
