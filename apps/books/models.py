@@ -1,5 +1,7 @@
 from django.db import models
 from django.conf import settings
+from django.db.models.signals import post_delete
+from django.dispatch import receiver
 
 class Book(models.Model):
     TYPES = [('pdf','PDF'),('docx','DOCX'),('txt','TXT'),('md','MD'),('epub','EPUB')]
@@ -28,3 +30,14 @@ class BookChunk(models.Model):
     class Meta:
         ordering=['book','chunk_index']
     def __str__(self): return f'{self.book.title}[{self.chunk_index}]'
+
+
+@receiver(post_delete, sender=Book)
+def _drop_from_index(sender, instance, **kwargs):
+    # kitob o'chirilsa qidiruvda ham chiqmasin
+    import logging
+    from .index import remove_book
+    try:
+        remove_book(instance.pk)
+    except Exception as e:
+        logging.getLogger(__name__).warning('indeksdan o\'chirishda xato: %s', e)

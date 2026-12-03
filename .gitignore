@@ -67,3 +67,4 @@ wget-log*
 /index.html.*
 /accounts/
 ystemctl*
+/data/

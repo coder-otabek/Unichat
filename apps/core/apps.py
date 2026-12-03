@@ -16,12 +16,14 @@ class CoreConfig(AppConfig):
         import threading
         def warmup():
             try:
-                from django.conf import settings
-                if getattr(settings, 'USE_LOCAL_EMBEDDINGS', True):
+                from apps.books import index
+                if index.available():
+                    index.get_model()
+                else:   # yangi indeks hali qurilmagan — eski qidiruv modeli
+                    from django.conf import settings
                     from apps.books.processor import _get_embed_model
-                    model_name = getattr(settings, 'LOCAL_EMBED_MODEL',
-                                         'paraphrase-multilingual-MiniLM-L12-v2')
-                    _get_embed_model(model_name)
+                    _get_embed_model(getattr(settings, 'LOCAL_EMBED_MODEL',
+                                             'paraphrase-multilingual-MiniLM-L12-v2'))
             except Exception:
                 pass
         threading.Thread(target=warmup, daemon=True).start()

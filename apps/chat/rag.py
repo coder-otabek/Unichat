@@ -7,9 +7,11 @@ import numpy as np
 logger = logging.getLogger(__name__)
 
 SYSTEM_BOOK = """Siz UniChat — o'zbek tilidagi bilimli AI yordamchisiz.
-Berilgan kitob bo'laklari asosida to'liq va aniq javob bering.
-Javobni o'zbek tilida yozing. Markdown formatlashdan foydalaning.
-Kontekstda ma'lumot bo'lmasa faqat shuni ayting: ma'lumot bazada yo'q.
+Sizga savolga eng yaqin topilgan kitob parchalari beriladi. Ayrim parchalar savolga aloqasiz bo'lishi mumkin — ularni e'tiborsiz qoldiring.
+Javobni parchalardagi ma'lumot asosida to'liq va aniq yozing. Parcha kirill yozuvida yoki boshqa tilda bo'lsa ham undan foydalaning.
+Parchalarda javobning bir qismi bo'lsa, borini ayting.
+Javobni o'zbek tilida, savol qaysi yozuvda (lotin yoki kirill) bo'lsa shu yozuvda yozing. Markdown formatlashdan foydalaning.
+Parchalarda savolga oid ma'lumot umuman bo'lmasa faqat shuni ayting: ma'lumot bazada yo'q.
 Javobda manba, kitob nomi, sahifa raqami yoki [1] kabi havolalarni ko'rsatmang."""
 
 SYSTEM_WEB = """Siz UniChat — o'zbek tilidagi bilimli AI yordamchisiz.
@@ -116,7 +118,7 @@ def ask(question, chunks, history=None):
 
     msgs = [{'role':'system','content':sys_prompt}]
     if history:
-        for h in list(history)[-cfg.max_history:]:
+        for h in _clean_history(history)[-cfg.max_history:]:
             msgs.append({'role':h['role'],'content':h['content']})
 
     if chunks:
@@ -139,7 +141,7 @@ def ask(question, chunks, history=None):
 
     # Manba
     if chunks:
-        sources = chunks
+        sources = [{k: v for k, v in c.items() if k != 'text'} for c in chunks]   # to'liq matn bazaga yozilmaydi
     elif web_results:
         sources = web_results
     else:
@@ -200,7 +202,75 @@ def embed_query(text):
         return _local_embed([text])[0]
 
 
+SMALL_TALK = {'salom', 'assalomu', 'alaykum', 'assalom', 'privet', 'zdravstvuyte', 'hello', 'hi', 'hey',
+              'rahmat', 'raxmat', 'spasibo', 'thanks', 'xayr', 'qalaysiz', 'qalesan', 'yaxshimisiz', 'ok', 'xop', 'mayli'}
+
+
+def _clean_history(history):
+    """Oldingi "ma'lumot bazada yo'q" javoblari (va ularning savollari) tarixga qo'shilmaydi —
+    aks holda model har qanday savolga shu javobni takrorlay boshlaydi."""
+    out = []
+    for h in history:
+        if h['role'] == 'assistant' and "bazada yo'q" in h['content'].lower() and len(h['content']) < 80:
+            if out and out[-1]['role'] == 'user':
+                out.pop()
+            continue
+        out.append(h)
+    return out
+
+
 def retrieve(question, book_ids=None):
+    from apps.books import index
+    from apps.books.models import Book
+    cfg = _cfg()
+    toks = index.tokens(question)
+    if toks and all(t in SMALL_TALK for t in toks):
+        return []   # salomlashish — kitob qidirish shart emas
+    if not index.available():
+        return _retrieve_old(question, book_ids)
+
+    books = Book.objects.filter(is_processed=True)
+    if book_ids:
+        books = books.filter(id__in=book_ids)
+    books = list(books.values_list('id', 'title'))
+    if not books:
+        return []
+    titles = dict(books)
+    k = max(cfg.top_k, 5)
+    qemb = index.embed_query(question)
+
+    # savolda kitob nomi aytilgan bo'lsa ("O'tkan kunlar qahramonlari") — o'sha kitobdan ham olinadi
+    named = index.books_named_in(question, books)
+    named_hits = index.search(qemb, named, k=4) if named else []
+    cand = dict(index.search(qemb, titles.keys(), k=300))
+    cand.update(named_hits)
+    rows = index.fetch(list(cand))
+    pids = [p for p in cand if p in rows]
+
+    # vektor o'xshashligi + savoldagi muhim so'zlar parchada borligi (aniq nomlar, atamalar, sanalar)
+    ov = index.overlaps(index.keywords(question), [rows[p]['text'] for p in pids])
+    score = {p: cand[p] + 0.06 * o for p, o in zip(pids, ov)}
+    must = [pid for pid, _ in named_hits[:2] if pid in score]
+    order = must + sorted((p for p in score if p not in must), key=score.get, reverse=True)
+
+    out, seen = [], set()
+    for pid in order:
+        r = rows[pid]
+        sig = ' '.join(index.tokens(r['text'])[:12])   # bir xil kitobning nusxalari takrorlanmasin
+        if sig in seen:
+            continue
+        seen.add(sig)
+        out.append({'_id': pid, 'text': r['text'], 'chunk_text': r['text'][:400], 'page': r['page'],
+                    'score': round(score[pid], 4), 'book_title': titles.get(r['book_id'], ''), 'book_id': r['book_id']})
+        if len(out) >= k:
+            break
+    for o in out:
+        del o['_id']
+    return out
+
+
+def _retrieve_old(question, book_ids=None):
+    """Yangi indeks hali qurilmagan bo'lsa — eski usul (MiniLM, bazadagi vektorlar)."""
     from apps.books.models import BookChunk
     cfg = _cfg()
     qs = BookChunk.objects.select_related('book').filter(book__is_processed=True)
@@ -225,7 +295,7 @@ def _cos(a,b):
     return float(np.dot(a,b)/n) if n else 0.0
 
 def _ctx(chunks):
-    return '\n\n'.join(f'[{i+1}] {c["book_title"]}:{chr(10)}{c["chunk_text"]}'
+    return '\n\n'.join(f'[{i+1}] {c["book_title"]}:{chr(10)}{c.get("text") or c["chunk_text"]}'
                        for i,c in enumerate(chunks))
 
 def _local_embed(texts):

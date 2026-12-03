@@ -72,15 +72,13 @@ def _process(book):
     if not chunks:
         raise ValueError('Bo\'laklash natija bermadi (matn juda qisqa)')
 
-    # 3. Embedding
-    texts = [c['text'] for c in chunks]
+    # 3. Qidiruv indeksiga qo'shish (parchalar + vektorlar — apps/books/index.py)
+    from apps.books import index
     try:
-        embeddings = _embed(texts)
+        index.add_book(book.id, chunks)
     except Exception as e:
-        raise ValueError(f'Embedding xatosi: {e}')
-
-    if len(embeddings) != len(chunks):
-        raise ValueError(f'Embedding soni ({len(embeddings)}) bo\'laklar soniga ({len(chunks)}) mos kelmadi')
+        raise ValueError(f'Indekslash xatosi: {e}')
+    embeddings = [None] * len(chunks)   # eski MiniLM vektorlari endi kerak emas
 
     # 4. Saqlash — bitta tranzaksiyada (qayta ishlash bir vaqtda ikki marta ketsa ham
     # bo'laklar takrorlanmaydi, xato bo'lsa eski bo'laklar saqlanib qoladi)
